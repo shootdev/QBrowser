@@ -36,6 +36,33 @@ describe('createRecorderBuffer', () => {
     expect(Object.keys(lines[0])).toEqual(['ts', 'type', 'data'])
   })
 
+  it('writes the opening Meta/FullSnapshot batch without waiting for the timer', () => {
+    const batches: string[] = []
+    let timers = 0
+    const buffer = createRecorderBuffer({
+      send: (ndjson) => batches.push(ndjson),
+      queueMicrotask: (callback) => callback(),
+      setTimeout: () => {
+        timers += 1
+        return 1
+      },
+    })
+
+    buffer.emit({
+      timestamp: 1,
+      type: 4,
+      data: { href: 'https://example.com' },
+    })
+    expect(batches).toHaveLength(1)
+    expect(JSON.parse(batches[0]).type).toBe(4)
+    expect(timers).toBe(0)
+
+    // Everything after the opening batch keeps the cheap batch interval.
+    buffer.emit(rrwebEvent(2))
+    expect(batches).toHaveLength(1)
+    expect(timers).toBe(1)
+  })
+
   it('flushes a partial batch when the timer fires', () => {
     const batches: string[] = []
     let timerCallback: (() => void) | undefined

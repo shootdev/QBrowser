@@ -120,6 +120,7 @@ export function createRecorderBuffer(
 
   function drainRawQueue(): void {
     pendingSerialization = false
+    let opensReplay = false
     for (const event of rawQueue) {
       let line: string
       try {
@@ -128,6 +129,9 @@ export function createRecorderBuffer(
           type?: number
           data?: unknown
         }
+        // rrweb type 4 is the Meta event and type 2 the FullSnapshot. A replay is
+        // not playable until those land, so that batch skips the flush interval.
+        if (rrwebEvent.type === 2 || rrwebEvent.type === 4) opensReplay = true
         line = JSON.stringify({
           ts:
             typeof rrwebEvent.timestamp === 'number'
@@ -142,7 +146,10 @@ export function createRecorderBuffer(
       appendLine(line)
     }
     rawQueue.length = 0
-    armFlushTimer()
+    // Holding the opening batch for the interval made a just-started agent
+    // session look empty for ~2.5s (measured); write it out at once instead.
+    if (opensReplay) flush()
+    else armFlushTimer()
   }
 
   function flushNow(): void {
