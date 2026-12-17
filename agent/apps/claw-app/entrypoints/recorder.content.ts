@@ -136,15 +136,26 @@ export default defineContentScript({
 
     // Ordinary browsing is never recorded: this document only records once the background
     // reports that its tab belongs to a live agent session. The poll stops the moment it
-    // does, and `recorder-stop` still ends recording when that session ends.
-    let gatePoll: ReturnType<typeof setInterval> | null = null
+    // does, and `recorder-stop` still ends recording when that session ends. The first few
+    // polls run fast because an agent's claim lands while the tab is still loading; after
+    // that the interval stays cheap on purpose.
+    let gatePoll: ReturnType<typeof setTimeout> | null = null
+    let gatePolls = 0
     const clearGate = () => {
       if (gatePoll !== null) {
-        clearInterval(gatePoll)
+        clearTimeout(gatePoll)
         gatePoll = null
       }
     }
+    const schedulePoll = () => {
+      if (gatePoll !== null || recorderActive) return
+      const delay = gatePolls < 5 ? 400 : 3000
+      gatePolls += 1
+      gatePoll = setTimeout(pollGate, delay)
+    }
     const pollGate = () => {
+      gatePoll = null
+      if (recorderActive) return
       try {
         chrome.runtime
           .sendMessage({ type: 'recorder-claim-poll' })
@@ -152,14 +163,17 @@ export default defineContentScript({
             if (response?.claimed === true) {
               clearGate()
               startRecorder()
+              return
             }
+            if (!ctx.isInvalid) schedulePoll()
           })
-          .catch(() => {})
+          .catch(() => {
+            if (!ctx.isInvalid) schedulePoll()
+          })
       } catch {
         // An invalidated extension context simply stops polling.
       }
     }
     pollGate()
-    gatePoll = setInterval(pollGate, 3000)
   },
 })

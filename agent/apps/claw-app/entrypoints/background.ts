@@ -10,7 +10,7 @@ import { ClawApiClient } from '@browseros/claw-api-client'
 import { defineBackground } from 'wxt/utils/define-background'
 import { resolveBrowserOSServerBaseUrl } from '@/modules/api/browseros-ports'
 import { type Attention, registerAttention } from '@/modules/attention/register'
-import { createRecordingsRelay } from '@/modules/recorder'
+import { createClaimCache, createRecordingsRelay } from '@/modules/recorder'
 import type { TakeoverResolveMessage } from '@/modules/takeover/takeover.types'
 import { createTakeoverBridge } from '@/modules/takeover/takeover-bridge'
 import { registerExtensionUpdates } from '@/modules/updates/register'
@@ -46,25 +46,23 @@ export default defineBackground(() => {
   })
 
   // Recording is gated: a content script only records while its tab belongs to a live agent
-  // session, so ordinary browsing never reaches the replay store. One short-lived cache
-  // coalesces the polls every tab makes into a single live-sessions read.
-  let liveTabCache: { at: number; ids: Set<number> } | null = null
-  const claimedTabIds = async (): Promise<Set<number>> => {
-    if (liveTabCache && Date.now() - liveTabCache.at < 2000) {
-      return liveTabCache.ids
-    }
-    const client = new ClawApiClient(await resolveBrowserOSServerBaseUrl(), {
-      fetch,
-    })
-    const list = await client.listSessions({ status: SessionStatus.Live })
-    const ids = new Set<number>()
-    for (const session of list.items) {
-      for (const tab of session.live?.browserTabs ?? [])
-        ids.add(tab.browserTabId)
-    }
-    liveTabCache = { at: Date.now(), ids }
-    return ids
-  }
+  // session, so ordinary browsing never reaches the replay store. The cache coalesces the polls
+  // every tab makes into one live-sessions read, and answers short while nothing is claimed so a
+  // claim that lands a moment later is seen on the next fast poll instead of a full TTL later.
+  const claims = createClaimCache({
+    async listLiveTabIds() {
+      const client = new ClawApiClient(await resolveBrowserOSServerBaseUrl(), {
+        fetch,
+      })
+      const list = await client.listSessions({ status: SessionStatus.Live })
+      const ids = new Set<number>()
+      for (const session of list.items) {
+        for (const tab of session.live?.browserTabs ?? [])
+          ids.add(tab.browserTabId)
+      }
+      return ids
+    },
+  })
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const claimMessage = message as { type?: unknown }
@@ -74,8 +72,9 @@ export default defineBackground(() => {
       sendResponse({ claimed: false })
       return false
     }
-    void claimedTabIds()
-      .then((ids) => sendResponse({ claimed: ids.has(tabId) }))
+    void claims
+      .isClaimed(tabId)
+      .then((claimed) => sendResponse({ claimed }))
       .catch(() => sendResponse({ claimed: false }))
     return true
   })

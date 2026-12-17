@@ -6,5 +6,6 @@
 
 export * from './recorder.types'
 export * from './recorder-buffer'
+export * from './recorder-claim'
 export * from './recordings-outbox'
 export * from './recordings-relay'
