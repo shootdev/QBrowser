@@ -103,31 +103,63 @@ export default defineContentScript({
     }
     chrome.runtime.onMessage.addListener(onMessage)
     ctx.onInvalidated(() => {
+      clearGate()
       stopRecorder()
       chrome.runtime.onMessage.removeListener(onMessage)
     })
 
-    try {
-      // Mask every input through maskInputFn (rrweb selects inputs to mask by type,
-      // not by attribute), which keeps ordinary fields readable and masks only
-      // password and payment-card fields, matching the server's audit redaction.
-      const stop = rrweb.record({
-        maskAllInputs: true,
-        maskInputFn: maskRecorderInput,
-        sampling: {
-          mousemove: false,
-          scroll: 250,
-          media: 500,
-          input: 'last',
-        },
-        recordCanvas: false,
-        emit: buffer.emit,
-      })
-      stopRecording = typeof stop === 'function' ? stop : null
-      recorderActive = stopRecording !== null
-    } catch (error) {
-      console.warn('[browseros-claw replay] rrweb.record threw', error)
-      buffer.close()
+    const startRecorder = () => {
+      if (recorderActive) return
+      try {
+        // Mask every input through maskInputFn (rrweb selects inputs to mask by type,
+        // not by attribute), which keeps ordinary fields readable and masks only
+        // password and payment-card fields, matching the server's audit redaction.
+        const stop = rrweb.record({
+          maskAllInputs: true,
+          maskInputFn: maskRecorderInput,
+          sampling: {
+            mousemove: false,
+            scroll: 250,
+            media: 500,
+            input: 'last',
+          },
+          recordCanvas: false,
+          emit: buffer.emit,
+        })
+        stopRecording = typeof stop === 'function' ? stop : null
+        recorderActive = stopRecording !== null
+      } catch (error) {
+        console.warn('[browseros-claw replay] rrweb.record threw', error)
+        buffer.close()
+      }
     }
+
+    // Ordinary browsing is never recorded: this document only records once the background
+    // reports that its tab belongs to a live agent session. The poll stops the moment it
+    // does, and `recorder-stop` still ends recording when that session ends.
+    let gatePoll: ReturnType<typeof setInterval> | null = null
+    const clearGate = () => {
+      if (gatePoll !== null) {
+        clearInterval(gatePoll)
+        gatePoll = null
+      }
+    }
+    const pollGate = () => {
+      try {
+        chrome.runtime
+          .sendMessage({ type: 'recorder-claim-poll' })
+          .then((response) => {
+            if (response?.claimed === true) {
+              clearGate()
+              startRecorder()
+            }
+          })
+          .catch(() => {})
+      } catch {
+        // An invalidated extension context simply stops polling.
+      }
+    }
+    pollGate()
+    gatePoll = setInterval(pollGate, 3000)
   },
 })

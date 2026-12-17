@@ -5,6 +5,8 @@ import { registerDiagnostics } from '@browseros/diagnostics/extension'
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { SessionStatus } from '@browseros/claw-api'
+import { ClawApiClient } from '@browseros/claw-api-client'
 import { defineBackground } from 'wxt/utils/define-background'
 import { resolveBrowserOSServerBaseUrl } from '@/modules/api/browseros-ports'
 import { type Attention, registerAttention } from '@/modules/attention/register'
@@ -41,6 +43,41 @@ export default defineBackground(() => {
   relay.onTabRecordingRetired(requestStop)
   void relay.start().catch((error) => {
     console.warn('[browseros-claw replay] durable outbox startup failed', error)
+  })
+
+  // Recording is gated: a content script only records while its tab belongs to a live agent
+  // session, so ordinary browsing never reaches the replay store. One short-lived cache
+  // coalesces the polls every tab makes into a single live-sessions read.
+  let liveTabCache: { at: number; ids: Set<number> } | null = null
+  const claimedTabIds = async (): Promise<Set<number>> => {
+    if (liveTabCache && Date.now() - liveTabCache.at < 2000) {
+      return liveTabCache.ids
+    }
+    const client = new ClawApiClient(await resolveBrowserOSServerBaseUrl(), {
+      fetch,
+    })
+    const list = await client.listSessions({ status: SessionStatus.Live })
+    const ids = new Set<number>()
+    for (const session of list.items) {
+      for (const tab of session.live?.browserTabs ?? [])
+        ids.add(tab.browserTabId)
+    }
+    liveTabCache = { at: Date.now(), ids }
+    return ids
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const claimMessage = message as { type?: unknown }
+    if (claimMessage.type !== 'recorder-claim-poll') return false
+    const tabId = sender.tab?.id
+    if (typeof tabId !== 'number') {
+      sendResponse({ claimed: false })
+      return false
+    }
+    void claimedTabIds()
+      .then((ids) => sendResponse({ claimed: ids.has(tabId) }))
+      .catch(() => sendResponse({ claimed: false }))
+    return true
   })
 
   // Answers the in-page takeover bar: whether the sender's tab is the one a

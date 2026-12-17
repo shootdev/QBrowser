@@ -38,14 +38,3 @@ export function browserFaviconUrl(
 
 /** A page the browser can never have visited, so its icon is the browser's default. */
 export const NEVER_VISITED_PAGE = 'https://neo-favicon-miss.invalid/'
-
-export function duckDuckGoFaviconUrl(host: string): string {
-  return `https://icons.duckduckgo.com/ip2/${host}.ico`
-}
-
-export function googleFaviconUrl(host: string, size: number): string {
-  const url = new URL('https://www.google.com/s2/favicons')
-  url.searchParams.set('sz', String(size))
-  url.searchParams.set('domain_url', host)
-  return url.toString()
-}

@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import {
-  browserFaviconUrl,
-  duckDuckGoFaviconUrl,
-  googleFaviconUrl,
-  siteHost,
-} from './favicon.helpers'
+import { browserFaviconUrl, siteHost } from './favicon.helpers'
 
 const globals = globalThis as { chrome?: unknown }
 
@@ -35,15 +30,6 @@ describe('icon addresses', () => {
     }
     expect(browserFaviconUrl('https://x.com', 32)).toBe(
       'chrome-extension://neo/_favicon/?pageUrl=https%3A%2F%2Fx.com&size=32',
-    )
-  })
-
-  it('builds the DuckDuckGo and Google fallbacks from the host', () => {
-    expect(duckDuckGoFaviconUrl('stackoverflow.com')).toBe(
-      'https://icons.duckduckgo.com/ip2/stackoverflow.com.ico',
-    )
-    expect(googleFaviconUrl('stackoverflow.com', 32)).toBe(
-      'https://www.google.com/s2/favicons?sz=32&domain_url=stackoverflow.com',
     )
   })
 })

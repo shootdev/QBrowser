@@ -7,10 +7,6 @@
 import { Globe } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { cn } from '@/lib/utils'
-import {
-  canReadBrowserFavicons,
-  webFaviconSources,
-} from '@/modules/favicon/favicon'
 import { useFaviconSources } from '@/modules/favicon/favicon.hooks'
 
 interface FaviconProps {
@@ -23,7 +19,7 @@ interface FaviconProps {
   fallback?: ReactNode
 }
 
-/** A site's icon from the browser's cache, then DuckDuckGo, then Google, then a globe. */
+/** A site's icon from the browser's own cache; a globe when it has none. */
 export function Favicon({
   site,
   size = 32,
@@ -32,10 +28,6 @@ export function Favicon({
 }: FaviconProps) {
   const sources = useFaviconSources({
     variables: { site, size },
-    // Outside the extension there is no cache to check, so the answer needs no lookup.
-    initialData: canReadBrowserFavicons()
-      ? undefined
-      : webFaviconSources(site, size),
   })
   if (sources.isPending || sources.isError || sources.data.length === 0) {
     return fallback

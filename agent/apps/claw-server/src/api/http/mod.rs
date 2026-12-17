@@ -287,6 +287,17 @@ pub async fn request_context(mut req: Request, next: Next) -> Response {
     req.extensions_mut().insert(request_id.clone());
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    // Only claw-app's own origin may read these responses, plus the dev preview pages
+    // `bun run dev:web` serves on loopback (they are the same cockpit opened in a plain tab).
+    // A native client sends no `Origin` and needs no CORS header; a web page's `Origin` is
+    // deliberately left without one, so the browser refuses to hand it the body even though
+    // the request itself is served.
+    let cors_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|origin| *origin == BROWSERCLAW_EXTENSION_ORIGIN || is_dev_preview_origin(origin))
+        .map(str::to_owned);
     let reject_origin = (path == "/api/v1/recordings/events"
         && !trusted_recording_origin(req.headers()))
         || ((path == "/api/v1/extension/update-ready"
@@ -320,20 +331,22 @@ pub async fn request_context(mut req: Request, next: Next) -> Response {
         }
         let headers = response.headers_mut();
         if !reject_origin {
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                HeaderValue::from_static("*"),
-            );
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS"),
-            );
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static(
-                    "accept,content-type,authorization,mcp-session-id,mcp-protocol-version,last-event-id,x-recording-batch-id,x-recording-tab-id,x-recording-document-id,x-recording-has-gap",
-                ),
-            );
+            if let Some(origin) = cors_origin.as_deref() {
+                if let Ok(allow_origin) = HeaderValue::from_str(origin) {
+                    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin);
+                    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+                    headers.insert(
+                        header::ACCESS_CONTROL_ALLOW_METHODS,
+                        HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS"),
+                    );
+                    headers.insert(
+                        header::ACCESS_CONTROL_ALLOW_HEADERS,
+                        HeaderValue::from_static(
+                            "accept,content-type,authorization,mcp-session-id,mcp-protocol-version,last-event-id,x-recording-batch-id,x-recording-tab-id,x-recording-document-id,x-recording-has-gap",
+                        ),
+                    );
+                }
+            }
         }
         if let Ok(value) = HeaderValue::from_str(&request_id.0) {
             headers.insert("x-request-id", value);
@@ -352,6 +365,21 @@ fn is_plan_path(path: &str) -> bool {
 
 /// Stable origin derived from claw-app's manifest signing key.
 const BROWSERCLAW_EXTENSION_ORIGIN: &str = "chrome-extension://pjimfkbpehlcllblajnpfamdfjhhlgkc";
+
+/// Origins of the plain-URL cockpit previews `bun run dev:web` serves on loopback
+/// (5174 for claw-app, 5175 for the assistant app). They are the same cockpit pages
+/// opened in a normal tab, so they need the same CORS answer as the extension — but
+/// only in a debug build, where those servers exist.
+const DEV_PREVIEW_ORIGINS: &[&str] = &[
+    "http://127.0.0.1:5174",
+    "http://localhost:5174",
+    "http://127.0.0.1:5175",
+    "http://localhost:5175",
+];
+
+fn is_dev_preview_origin(origin: &str) -> bool {
+    cfg!(debug_assertions) && DEV_PREVIEW_ORIGINS.contains(&origin)
+}
 
 fn trusted_recording_origin(headers: &axum::http::HeaderMap) -> bool {
     match headers

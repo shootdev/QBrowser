@@ -6,8 +6,6 @@
 
 import {
   browserFaviconUrl,
-  duckDuckGoFaviconUrl,
-  googleFaviconUrl,
   NEVER_VISITED_PAGE,
   siteHost,
 } from './favicon.helpers'
@@ -50,15 +48,10 @@ export function canReadBrowserFavicons(): boolean {
   return browserFaviconUrl(NEVER_VISITED_PAGE, 16) !== null
 }
 
-/** DuckDuckGo then Google. They only ever see the host. */
-export function webFaviconSources(site: string, size: number): string[] {
-  const host = siteHost(site)
-  return host ? [duckDuckGoFaviconUrl(host), googleFaviconUrl(host, size)] : []
-}
-
 /**
- * Where to load a site's icon from, best first: the browser's favicon cache,
- * then DuckDuckGo, then Google.
+ * Where to load a site's icon from: the browser's own favicon cache, and nowhere
+ * else. Nothing about the site is sent to a third party to look an icon up, so a
+ * cache miss simply falls through to the caller's placeholder.
  */
 export async function faviconSources(
   site: string,
@@ -66,10 +59,9 @@ export async function faviconSources(
 ): Promise<string[]> {
   const host = siteHost(site)
   if (!host) return []
-  const web = webFaviconSources(host, size)
   const cached = browserFaviconUrl(`https://${host}`, size)
-  if (!cached) return web
-  return (await isCachedIcon(cached, size)) ? [cached, ...web] : web
+  if (!cached) return []
+  return (await isCachedIcon(cached, size)) ? [cached] : []
 }
 
 /** Forgets the browser's default icon; for tests. */
